@@ -6,9 +6,6 @@ on:
         description: Kirim pesan tes saja
         type: boolean
         default: true
-  schedule:
-    - cron: "1,16,31,46 * * * 1-5"
-jobs:
   sinyal:
     runs-on: ubuntu-latest
     steps:
