@@ -1,0 +1,25 @@
+name: Sinyal XAUUSD
+on:
+  workflow_dispatch:
+    inputs:
+      tes:
+        description: Kirim pesan tes saja
+        type: boolean
+        default: true
+  schedule:
+    - cron: "1,16,31,46 * * * 1-5"
+jobs:
+  sinyal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python sinyal.py
+        env:
+          TES: ${{ inputs.tes }}
+          TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
