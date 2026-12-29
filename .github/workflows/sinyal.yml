@@ -6,6 +6,8 @@ on:
         description: Kirim pesan tes saja
         type: boolean
         default: true
+  
+jobs:
   sinyal:
     runs-on: ubuntu-latest
     steps:
