@@ -13,6 +13,19 @@ NAIK_KUATKAN_USD = ["cpi", "ppi", "pce", "non-farm", "gdp", "retail sales", "pmi
 # angka lebih tinggi = dolar cenderung lemah
 NAIK_LEMAHKAN_USD = ["unemployment claims", "unemployment rate"]
 
+# (kode FRED, nama, arah: +1 = jika naik dolar menguat, cara hitung)
+CPI = ("CPIAUCSL", "Inflasi CPI tahunan", 1, "yoy")
+PCE = ("PCEPILFE", "Inflasi inti PCE tahunan", 1, "yoy")
+NFP = ("PAYEMS", "Tambahan tenaga kerja", 1, "diff")
+UNR = ("UNRATE", "Tingkat pengangguran", -1, "level")
+CLM = ("ICSA", "Klaim pengangguran", -1, "level")
+Y2 = ("DGS2", "Yield 2 tahun", 1, "harian")
+Y10 = ("DGS10", "Yield 10 tahun", 1, "harian")
+DXY = ("DTWEXBGS", "Indeks dolar", 1, "harian")
+OIL = ("DCOILWTICO", "Harga minyak", 1, "harian")
+PPI = ("PPIFIS", "Inflasi produsen tahunan", 1, "yoy")
+RET = ("RSAFS", "Penjualan ritel bulanan", 1, "diff")
+
 def ambil_news():
     r = requests.get(KALENDER, timeout=30, headers={"User-Agent": "Mozilla/5.0"})
     if not r.ok:
@@ -53,34 +66,52 @@ def teknikal():
             f"Rentang 1 jam: {bawah:.2f} - {atas:.2f}")
     return arah, rsi, m, teks
 
-def makro():
-    skor, baris = 0, []
-    for kode, nama in [("DTWEXBGS", "Indeks dolar"), ("DGS10", "Yield 10 tahun")]:
+def daftar_data(judul):
+    j = judul.lower()
+    if "fomc" in j or "fed" in j:
+        return [CPI, PCE, NFP, UNR, Y2, Y10, DXY]
+    if "non-farm" in j or "unemployment" in j or "jolts" in j:
+        return [NFP, UNR, CLM, Y2, DXY]
+    if "cpi" in j or "ppi" in j or "pce" in j:
+        return [CPI, PCE, PPI, OIL, Y2, DXY]
+    return [RET, NFP, Y2, Y10, DXY]
+
+def makro(judul):
+    buy, sell, baris = 0, 0, []
+    for kode, nama, arah, cara in daftar_data(judul):
         try:
             url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={kode}"
-            d = pd.read_csv(url)
-            s = pd.to_numeric(d.iloc[:, 1], errors="coerce").dropna()
-            beda = s.iloc[-1] - s.iloc[-6]
-            skor += -1 if beda > 0 else 1 if beda < 0 else 0
-            arah = ("naik (menekan emas)" if beda > 0 else
-                    "turun (mendukung emas)" if beda < 0 else "tetap")
-            baris.append(f"- {nama}, 5 data harian terakhir: {arah}")
+            s = pd.to_numeric(pd.read_csv(url).iloc[:, 1], errors="coerce").dropna()
+            if cara == "yoy":
+                s = s.pct_change(12).dropna()
+            elif cara == "diff":
+                s = s.diff().dropna()
+            beda = s.iloc[-1] - s.iloc[-6 if cara == "harian" else -2]
+            efek = 0 if beda == 0 else arah if beda > 0 else -arah  # +1 dolar kuat
+            buy += efek < 0
+            sell += efek > 0
+            gerak = "naik" if beda > 0 else "turun" if beda < 0 else "tetap"
+            label = "SELL" if efek > 0 else "BUY" if efek < 0 else "netral"
+            baris.append(f"- {nama} {gerak}: {label}")
         except Exception:
             baris.append(f"- {nama}: data gagal diambil")
-    return (1 if skor > 0 else -1 if skor < 0 else 0), "\n".join(baris)
+    skor = max(-2, min(2, int(buy) - int(sell)))
+    baris.append(f"Pendukung BUY {buy}, SELL {sell}")
+    return skor, "\n".join(baris)
 
 def sebelum(n, waktu):
     skor_f, ket = fundamental(n)
     skor_t, rsi, m, teks = teknikal()
-    skor_m, ket_m = makro()
+    skor_m, ket_m = makro(n["title"])
     total = skor_f + skor_t + skor_m
-    saran = "BUY" if total > 0 else "SELL" if total < 0 else "TUNGGU"
+    saran = "BUY" if total >= 2 else "SELL" if total <= -2 else "TUNGGU"
     if (saran == "SELL" and rsi < 30) or (saran == "BUY" and rsi > 70):
         saran = "TUNGGU"
     pesan = (f"NEWS HIGH USD: {n['title']}\n"
              f"Jam: {waktu.tz_convert('Asia/Makassar'):%d-%m %H:%M} WITA\n"
              f"Perkiraan: {n.get('forecast') or '-'} | Sebelumnya: {n.get('previous') or '-'}\n\n"
-             f"Fundamental: {ket}\nMakro:\n{ket_m}\nTeknikal: {teks}\n\n"
+             f"Fundamental: {ket}\nData pendukung:\n{ket_m}\nTeknikal: {teks}\n\n"
+             f"Skor news {skor_f:+d}, chart {skor_t:+d}, data {skor_m:+d} = {total:+d}\n"
              f"SARAN SEBELUM NEWS: {saran} (spekulatif)")
     if saran != "TUNGGU":
         s, c = (1 if saran == "BUY" else -1), m.close.iloc[-1]
