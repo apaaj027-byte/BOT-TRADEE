@@ -1,4 +1,4 @@
-"""Sinyal XAUUSD M5: tren, supply/demand, FVG, Fibonacci (belum di-backtest)."""
+"""Sinyal XAUUSD M5: tren, supply/demand, FVG, Fibonacci, koreksi (belum di-backtest)."""
 import os
 from pathlib import Path
 import pandas as pd
@@ -21,6 +21,12 @@ def ambil(interval, menit):
 
 def ema(s, n):
     return s.ewm(span=n, adjust=False).mean()
+
+def hitung_rsi(close):
+    d = close.diff()
+    naik = d.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
+    turun = (-d.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
+    return 100 * naik / (naik + turun)
 
 def dekat_news(sekarang):
     f = Path("data/jadwal_news.csv")
@@ -50,6 +56,11 @@ def baca_tren(h1):
         return "DOWNTREND"
     return "SIDEWAYS"
 
+def hasil(arah, s, c, rsi, tren, alasan):
+    return {"arah": arah, "entry": c, "sl": c - s*40*PIP, "tp": c + s*50*PIP,
+            "tp2": c + s*100*PIP, "rsi": rsi, "pips": 40, "tren": tren,
+            "alasan": alasan}
+
 def cari_sinyal(m, h1):
     c, o = m.close.iloc[-1], m.open.iloc[-1]
     atr = (m.high - m.low).rolling(14).mean().iloc[-1]
@@ -60,10 +71,7 @@ def cari_sinyal(m, h1):
         arah, s = "SELL", -1
     else:
         return None
-    d = m.close.diff()
-    naik = d.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
-    turun = (-d.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
-    rsi = (100 * naik / (naik + turun)).iloc[-1]
+    rsi = hitung_rsi(m.close).iloc[-1]
     if (s == 1 and rsi > 72) or (s == -1 and rsi < 28):
         return None
     tren = baca_tren(h1)
@@ -89,10 +97,28 @@ def cari_sinyal(m, h1):
             alasan.append("Fibonacci")
     if len(alasan) < 3 or "tren H1" not in alasan:
         return None
-    sl = max(30*PIP, 1.5*atr)
-    return {"arah": arah, "entry": c, "sl": c - s*sl, "tp": c + s*1.5*sl,
-            "tp2": c + s*2.5*sl, "rsi": rsi, "pips": sl/PIP,
-            "tren": tren, "alasan": ", ".join(alasan)}
+    return hasil(arah, s, c, rsi, tren, ", ".join(alasan))
+
+def cari_koreksi(m, h1):
+    """Entry pendek melawan tren: harga jenuh lalu mulai berbalik."""
+    tren = baca_tren(h1)
+    if tren == "SIDEWAYS":
+        return None
+    s = 1 if tren == "DOWNTREND" else -1
+    rsi = hitung_rsi(m.close)
+    c, o = m.close.iloc[-1], m.open.iloc[-1]
+    if s == 1:
+        jenuh = rsi.iloc[-5:].min() < 35
+        ujung = m.low.iloc[-4:].min() <= m.low.iloc[-24:].min()
+        balik = c > o and c > m.high.iloc[-2]
+    else:
+        jenuh = rsi.iloc[-5:].max() > 65
+        ujung = m.high.iloc[-4:].max() >= m.high.iloc[-24:].max()
+        balik = c < o and c < m.low.iloc[-2]
+    if not (jenuh and ujung and balik):
+        return None
+    return hasil("BUY" if s == 1 else "SELL", s, c, rsi.iloc[-1], tren,
+                 "koreksi: RSI jenuh, ujung 2 jam, candle berbalik")
 
 def sesi(waktu):
     daftar = [("Asia", "Asia/Tokyo", 9, 18),
@@ -118,14 +144,15 @@ def main():
         return print("Data lama atau market tutup.")
     if dekat_news(now):
         return print("Dekat news, sinyal ditahan.")
-    s = cari_sinyal(m, h1)
+    s = cari_koreksi(m, h1) or cari_sinyal(m, h1)
     if not s:
         return print(f"Belum ada setup. Tren H1: {baca_tren(h1)}")
     jam = tutup.tz_convert("Asia/Makassar")
+    jenis = "SEARAH" if "tren H1" in s["alasan"] else "LAWAN"
     kirim(f"XAUUSD {s['arah']} M{TF} (uji coba)\nEntry: sekitar {s['entry']:.2f}\n"
-          f"SL: {s['sl']:.2f} ({s['pips']:.0f} pips)\n"
+          f"SL: {s['sl']:.2f} ({s['pips']} pips)\n"
           f"TP1: {s['tp']:.2f}\nTP2: {s['tp2']:.2f}\nRSI: {s['rsi']:.0f}\n"
-          f"Tren H1: {s['tren']}\nAlasan: {s['alasan']}\n"
+          f"Tren H1: {s['tren']} ({jenis} TREN)\nAlasan: {s['alasan']}\n"
           f"Waktu: {jam:%d-%m %H:%M} WITA\nSesi: {sesi(jam)}\n"
           "Bukan jaminan profit. Risiko ditanggung sendiri.")
 
