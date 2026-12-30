@@ -26,6 +26,11 @@ OIL = ("DCOILWTICO", "Harga minyak", 1, "harian")
 PPI = ("PPIFIS", "Inflasi produsen tahunan", 1, "yoy")
 RET = ("RSAFS", "Penjualan ritel bulanan", 1, "diff")
 
+# bobot: 3 = paling berpengaruh
+BOBOT = {"PCEPILFE": 3, "CPIAUCSL": 3, "PAYEMS": 3, "DGS2": 3,
+         "UNRATE": 2, "DTWEXBGS": 2, "DGS10": 2,
+         "ICSA": 1, "PPIFIS": 1, "RSAFS": 1, "DCOILWTICO": 1}
+
 def ambil_news():
     r = requests.get(KALENDER, timeout=30, headers={"User-Agent": "Mozilla/5.0"})
     if not r.ok:
@@ -88,15 +93,20 @@ def makro(judul):
                 s = s.diff().dropna()
             beda = s.iloc[-1] - s.iloc[-6 if cara == "harian" else -2]
             efek = 0 if beda == 0 else arah if beda > 0 else -arah  # +1 dolar kuat
-            buy += efek < 0
-            sell += efek > 0
+            b = BOBOT[kode]
+            if efek < 0:
+                buy += b
+            elif efek > 0:
+                sell += b
             gerak = "naik" if beda > 0 else "turun" if beda < 0 else "tetap"
             label = "SELL" if efek > 0 else "BUY" if efek < 0 else "netral"
-            baris.append(f"- {nama} {gerak}: {label}")
+            baris.append(f"- {nama} {gerak}: {label} (bobot {b})")
         except Exception:
             baris.append(f"- {nama}: data gagal diambil")
-    skor = max(-2, min(2, int(buy) - int(sell)))
-    baris.append(f"Pendukung BUY {buy}, SELL {sell}")
+    selisih = (buy - sell) / (buy + sell) if buy + sell else 0
+    kuat = 2 if abs(selisih) >= 0.5 else 1 if abs(selisih) >= 0.2 else 0
+    skor = kuat if selisih > 0 else -kuat
+    baris.append(f"Bobot BUY {buy}, SELL {sell}")
     return skor, "\n".join(baris)
 
 def sebelum(n, waktu):
@@ -112,7 +122,7 @@ def sebelum(n, waktu):
              f"Perkiraan: {n.get('forecast') or '-'} | Sebelumnya: {n.get('previous') or '-'}\n\n"
              f"Fundamental: {ket}\nData pendukung:\n{ket_m}\nTeknikal: {teks}\n\n"
              f"Skor news {skor_f:+d}, chart {skor_t:+d}, data {skor_m:+d} = {total:+d}\n"
-             f"SARAN SEBELUM NEWS: {saran} (spekulatif)")
+             f"KESIMPULAN SEBELUM NEWS: {saran} (spekulatif)")
     if saran != "TUNGGU":
         s, c = (1 if saran == "BUY" else -1), m.close.iloc[-1]
         pesan += (f"\nEntry: sekitar {c:.2f}\nSL: {c - s*12:.2f}\nTP: {c + s*18:.2f}"
