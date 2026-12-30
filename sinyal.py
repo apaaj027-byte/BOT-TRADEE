@@ -1,10 +1,11 @@
-"""Sinyal XAUUSD berbasis aturan (eksperimen, belum di-backtest)."""
+"""Sinyal XAUUSD M5 (eksperimen, belum di-backtest)."""
 import os
 from pathlib import Path
 import pandas as pd
 import requests
 
-TF = 15  # timeframe entry dalam menit: 15 atau 5
+TF = 5        # timeframe entry dalam menit
+PIP = 0.10    # 1 pip emas = 0.10 USD, cek di broker Anda
 
 def ambil(interval, menit):
     r = requests.get("https://api.twelvedata.com/time_series", timeout=30, params={
@@ -29,24 +30,25 @@ def dekat_news(sekarang):
     return bool((abs(t - sekarang) <= pd.Timedelta(minutes=60)).any())
 
 def cari_sinyal(m, h1):
-    e50, e200 = ema(h1.close, 50).iloc[-1], ema(h1.close, 200).iloc[-1]
-    e20 = ema(m.close, 20)
+    h50 = ema(h1.close, 50).iloc[-1]
+    e9, e21 = ema(m.close, 9), ema(m.close, 21)
     d = m.close.diff()
     naik = d.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
     turun = (-d.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
     rsi = (100 * naik / (naik + turun)).iloc[-1]
-    prev = m.close.shift()
-    tr = pd.concat([m.high - m.low, (m.high - prev).abs(),
-                    (m.low - prev).abs()], axis=1).max(axis=1)
-    atr = tr.ewm(alpha=1/14, adjust=False).mean().iloc[-1]
-    c, c0 = m.close.iloc[-1], m.close.iloc[-2]
-    if e50 > e200 and c0 <= e20.iloc[-2] and c > e20.iloc[-1] and 50 < rsi < 70:
+    c, c0, o = m.close.iloc[-1], m.close.iloc[-2], m.open.iloc[-1]
+    if (h1.close.iloc[-1] > h50 and e9.iloc[-1] > e21.iloc[-1]
+            and c0 <= e9.iloc[-2] and c > e9.iloc[-1] and c > o and 50 < rsi < 72):
         arah, s = "BUY", 1
-    elif e50 < e200 and c0 >= e20.iloc[-2] and c < e20.iloc[-1] and 30 < rsi < 50:
+    elif (h1.close.iloc[-1] < h50 and e9.iloc[-1] < e21.iloc[-1]
+            and c0 >= e9.iloc[-2] and c < e9.iloc[-1] and c < o and 28 < rsi < 50):
         arah, s = "SELL", -1
     else:
         return None
-    return {"arah": arah, "entry": c, "sl": c - s*1.5*atr, "tp": c + s*3*atr, "rsi": rsi}
+    atr = (m.high - m.low).rolling(14).mean().iloc[-1]
+    sl = max(30*PIP, 1.5*atr)
+    return {"arah": arah, "entry": c, "sl": c - s*sl,
+            "tp": c + s*1.5*sl, "tp2": c + s*2.5*sl, "rsi": rsi, "pips": sl/PIP}
 
 def sesi(waktu):
     daftar = [("Asia", "Asia/Tokyo", 9, 18),
@@ -77,7 +79,8 @@ def main():
         return print("Belum ada setup.")
     jam = tutup.tz_convert("Asia/Makassar")
     kirim(f"XAUUSD {s['arah']} M{TF} (uji coba)\nEntry: sekitar {s['entry']:.2f}\n"
-          f"SL: {s['sl']:.2f}\nTP: {s['tp']:.2f}\nRSI: {s['rsi']:.0f}\n"
+          f"SL: {s['sl']:.2f} ({s['pips']:.0f} pips)\n"
+          f"TP1: {s['tp']:.2f}\nTP2: {s['tp2']:.2f}\nRSI: {s['rsi']:.0f}\n"
           f"Waktu: {jam:%d-%m %H:%M} WITA\nSesi: {sesi(jam)}\n"
           "Bukan jaminan profit. Risiko ditanggung sendiri.")
 
